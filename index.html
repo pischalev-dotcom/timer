@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Таймер — Обратный отсчёт</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; background: #e8e8dd; color: #30372b; }
+    header { background: #343e2b; color: #f7f7ef; padding: 18px 24px; border-bottom: 4px solid #a79a6d; }
+    header strong { font-size: 18px; letter-spacing: 2px; } header span { margin-left: 14px; color: #d2d4c3; font-size: 13px; }
+    main { max-width: 610px; padding: 0 18px; margin: 42px auto; }
+    h1 { font-size: 30px; margin: 0 0 8px; } p { line-height: 1.5; }
+    .panel { background: #fafaf4; border: 1px solid #aeb3a1; padding: 24px; border-radius: 5px; margin: 20px 0; }
+    .display { background: #343e2b; color: #eef0df; border: 5px solid #788561; border-radius: 4px; text-align: center; padding: 32px 8px; }
+    #clock { font: bold clamp(42px, 10vw, 76px)/1.1 'Courier New', monospace; font-variant-numeric: tabular-nums; letter-spacing: 2px; }
+    #status { color: #d2d4c3; margin: 12px 0 0; font-size: 14px; }
+    .track { height: 8px; background: #dfe2d5; margin-top: 14px; border-radius: 2px; overflow: hidden; }
+    #progress { width: 100%; height: 100%; background: #788561; transition: width .2s linear; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 25px 0 16px; }
+    label { display: block; font-size: 14px; font-weight: bold; }
+    input { margin-top: 8px; width: 100%; padding: 12px; background: #fff; color: #30372b; border: 1px solid #949d85; border-radius: 3px; font: inherit; }
+    button { padding: 12px 14px; border-radius: 3px; border: 1px solid #949d85; font: inherit; font-weight: bold; cursor: pointer; background: #e8eade; color: #30372b; }
+    button:hover:not(:disabled) { background: #d7dccb; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .presets, .controls { display: flex; gap: 8px; } .presets button, .controls button { flex: 1; }
+    .controls { margin-top: 23px; padding-top: 18px; border-top: 1px solid #cccfc1; }
+    #start { background: #4f603d; color: white; } #start:hover:not(:disabled) { background: #39492b; }
+    #reset { border-color: #a89b88; }
+    .muted { color: #626b59; font-size: 13px; } #error { color: #9b3e32; font-size: 14px; min-height: 20px; margin: 12px 0 0; }
+    @media (max-width: 420px) { main { margin-top: 26px; } .panel { padding: 16px; } header span { display: none; } .controls { flex-wrap: wrap; } .controls button { min-width: 90px; } }
+  </style>
+</head>
+<body>
+  <header><strong>ТАЙМЕР</strong><span>Контроль времени</span></header>
+  <main>
+    <h1>Обратный отсчёт</h1>
+    <p>Задайте продолжительность и запустите таймер.</p>
+    <section class="panel">
+      <div class="display"><div id="clock" role="timer" aria-label="Оставшееся время">05:00</div><p id="status" role="status" aria-live="polite">Готов к запуску</p></div>
+      <div class="track" aria-hidden="true"><div id="progress"></div></div>
+      <div class="fields"><label for="minutes">Минуты<input id="minutes" type="number" value="5" min="0" max="99" step="1" inputmode="numeric"></label><label for="seconds">Секунды<input id="seconds" type="number" value="0" min="0" max="59" step="1" inputmode="numeric"></label></div>
+      <div class="presets"><button data-time="1">1 мин</button><button data-time="5">5 мин</button><button data-time="10">10 мин</button></div>
+      <div class="controls"><button id="start">Старт</button><button id="pause" disabled>Пауза</button><button id="reset">Сброс</button></div>
+      <p id="error" aria-live="polite"></p>
+    </section>
+    <p class="muted">При завершении отсчёта прозвучит короткий сигнал, если браузер разрешает звук.</p>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const presets = document.querySelectorAll('[data-time]');
+    let total = 300000, remaining = total, deadline = 0, interval = null, mode = 'ready', audio;
+    const pad = n => String(n).padStart(2, '0');
+    function render() {
+      const seconds = Math.ceil(remaining / 1000);
+      $('clock').textContent = pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60);
+      $('progress').style.width = (total ? Math.max(0, remaining / total * 100) : 0) + '%';
+      $('status').textContent = {ready:'Готов к запуску', running:'Отсчёт идёт', paused:'Пауза', finished:'Время вышло!'}[mode];
+      $('start').textContent = mode === 'paused' ? 'Продолжить' : 'Старт';
+      $('start').disabled = mode === 'running'; $('pause').disabled = mode !== 'running';
+      $('minutes').disabled = $('seconds').disabled = mode === 'running' || mode === 'paused';
+      presets.forEach(button => button.disabled = mode === 'running' || mode === 'paused');
+    }
+    function readDuration() {
+      const m = Number($('minutes').value), s = Number($('seconds').value);
+      if ($('minutes').value === '' || $('seconds').value === '' || !Number.isInteger(m) || !Number.isInteger(s) || m < 0 || m > 99 || s < 0 || s > 59 || m + s === 0) {
+        $('error').textContent = 'Введите от 0 до 99 минут и от 0 до 59 секунд. Время должно быть больше нуля.'; return null;
+      }
+      $('error').textContent = ''; return (m * 60 + s) * 1000;
+    }
+    function stopInterval() { clearInterval(interval); interval = null; }
+    function beep() {
+      if (!audio || audio.state !== 'running') return;
+      const oscillator = audio.createOscillator(), gain = audio.createGain();
+      oscillator.frequency.value = 660; gain.gain.value = .12;
+      oscillator.connect(gain); gain.connect(audio.destination);
+      oscillator.start(); oscillator.stop(audio.currentTime + .35);
+    }
+    function tick() {
+      remaining = Math.max(0, deadline - Date.now());
+      if (remaining === 0) { stopInterval(); mode = 'finished'; beep(); }
+      render();
+    }
+    function refreshInput() { const duration = readDuration(); if (duration !== null) { total = remaining = duration; mode = 'ready'; render(); } }
+    $('start').addEventListener('click', () => {
+      if (mode !== 'paused') { const duration = readDuration(); if (duration === null) return; total = remaining = duration; }
+      try { audio ||= new AudioContext(); audio.resume().catch(() => {}); } catch (error) {}
+      stopInterval(); deadline = Date.now() + remaining; mode = 'running'; tick(); interval = setInterval(tick, 100);
+    });
+    $('pause').addEventListener('click', () => {
+      if (mode !== 'running') return;
+      tick(); if (mode === 'finished') return;
+      stopInterval(); mode = 'paused'; render();
+    });
+    $('reset').addEventListener('click', () => { stopInterval(); mode = 'ready'; const duration = readDuration(); total = remaining = duration || 0; render(); });
+    $('minutes').addEventListener('input', refreshInput); $('seconds').addEventListener('input', refreshInput);
+    presets.forEach(button => button.addEventListener('click', () => { $('minutes').value = button.dataset.time; $('seconds').value = 0; refreshInput(); }));
+    render();
+  </script>
+</body>
+</html>
